@@ -108,24 +108,18 @@ function readSavedCity(): SelectedCity {
 }
 
 async function fetchDirectTimings(selectedCity: SelectedCity): Promise<TodayResponse> {
-  const url = `https://api.aladhan.com/v1/timings?latitude=${selectedCity.lat}&longitude=${selectedCity.lng}&method=99&methodSettings=18,null,15&school=1&tune=0,13,-1,5,0,1,0,0,0`;
-  const response = await fetch(url);
-  const data = await response.json();
-  const timings = data?.data?.timings || {};
-  const hijri = data?.data?.date?.hijri;
-  return {
-    timings: PRAYER_KEYS.reduce(
-      (acc, key) => {
-        acc[key] = (timings[key] || '00:00').split(' ')[0];
-        return acc;
-      },
-      {} as Record<PrayerKey, string>,
-    ),
-    hijriDate:
-      hijri?.day && hijri?.month?.en && hijri?.year
-        ? `${hijri.day} ${hijri.month.en} ${hijri.year}`
-        : '',
-  };
+  const params = new URLSearchParams({
+    lat: String(selectedCity.lat),
+    lng: String(selectedCity.lng),
+    timezone: 'Asia/Tashkent',
+  });
+
+  const response = await fetch(apiUrl(`/api/today?${params.toString()}`));
+  if (!response.ok) {
+    throw new Error(`timings fetch failed: ${response.status}`);
+  }
+
+  return (await response.json()) as TodayResponse;
 }
 
 function useTelegramTheme() {
@@ -168,6 +162,7 @@ export default function App() {
   const [hijriDate, setHijriDate] = useState('');
   const [loading, setLoading] = useState(true);
   const [statusMessage, setStatusMessage] = useState('');
+  const [timingError, setTimingError] = useState('');
   const [nextPrayer, setNextPrayer] = useState<{
     key: PrayerKey;
     name: string;
@@ -377,45 +372,21 @@ export default function App() {
 
     const loadTimings = async () => {
       setLoading(true);
+      setTimingError('');
       try {
-        const params = new URLSearchParams({
-          lat: String(selectedCity.lat),
-          lng: String(selectedCity.lng),
-          timezone: 'Asia/Tashkent',
-        });
-
-        const response = await fetch(apiUrl(`/api/today?${params.toString()}`), {
-          headers: sessionToken
-            ? {
-                authorization: `Bearer ${sessionToken}`,
-              }
-            : {},
-        });
-
-        if (!response.ok) {
-          throw new Error(`backend timings failed: ${response.status}`);
-        }
-
-        const data = (await response.json()) as TodayResponse;
+        const data = await fetchDirectTimings(selectedCity);
         if (cancelled) {
           return;
         }
         setTimings(data.timings);
         setHijriDate(data.hijriDate || '');
-        return;
       } catch (error) {
         console.error(error);
-      }
-
-      try {
-        const fallback = await fetchDirectTimings(selectedCity);
-        if (cancelled) {
-          return;
+        if (!cancelled) {
+          setTimings(null);
+          setHijriDate('');
+          setTimingError("Aniq vaqtlarni serverdan olib bo'lmadi. Iltimos, keyinroq qayta urinib ko'ring.");
         }
-        setTimings(fallback.timings);
-        setHijriDate(fallback.hijriDate);
-      } catch (error) {
-        console.error(error);
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -581,6 +552,13 @@ export default function App() {
               {statusMessage ||
                 "Bot eslatmalari uchun avval bot chatida /start yuboring, so'ng eslatmani yoqing."}
             </p>
+          </div>
+        )}
+
+        {timingError && (
+          <div className="rounded-xl border border-red-200 bg-red-50 text-red-800 px-4 py-3 text-sm flex gap-2 items-start dark:bg-red-900/20 dark:border-red-700 dark:text-red-200">
+            <TriangleAlert className="w-4 h-4 mt-0.5 shrink-0" />
+            <p>{timingError}</p>
           </div>
         )}
 
