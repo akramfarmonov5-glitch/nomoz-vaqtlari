@@ -13,6 +13,7 @@ import { verifyTelegramInitData } from './initData.ts';
 import { startReminderWorker, stopReminderWorker } from './reminder.ts';
 import { createSessionToken, verifySessionToken } from './session.ts';
 import {
+  answerCallbackQuery,
   deleteWebhook,
   getUpdates,
   sendTelegramMessage,
@@ -163,21 +164,27 @@ function isHttpsUrl(value: string): boolean {
   }
 }
 
-function buildMiniAppKeyboard(): unknown {
-  if (!config.miniAppUrl || !isHttpsUrl(config.miniAppUrl)) {
-    return undefined;
-  }
-  return {
-    inline_keyboard: [
-      [
-        {
-          text: "Mini Appni ochish",
-          web_app: {
-            url: config.miniAppUrl,
-          },
-        },
-      ],
+function buildBotInlineKeyboard(): unknown {
+  const inlineKeyboard: Array<Array<Record<string, unknown>>> = [
+    [
+      { text: 'Bugungi vaqtlar', callback_data: 'today' },
+      { text: 'Sozlamalar', callback_data: 'settings' },
     ],
+  ];
+
+  if (config.miniAppUrl && isHttpsUrl(config.miniAppUrl)) {
+    inlineKeyboard.push([
+      {
+        text: 'Mini Appni ochish',
+        web_app: {
+          url: config.miniAppUrl,
+        },
+      },
+    ]);
+  }
+
+  return {
+    inline_keyboard: inlineKeyboard,
   };
 }
 
@@ -196,11 +203,37 @@ async function sendTodayMessage(chatId: number, user: UserRecord): Promise<void>
     lines.push(`Hijriy sana: ${timingData.hijriDate}`);
   }
 
-  await sendTelegramMessage(chatId, lines.join('\n'));
+  await sendTelegramMessage(chatId, lines.join('\n'), {
+    reply_markup: buildBotInlineKeyboard(),
+  });
 }
 
-async function handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
-  const message = update.message;
+async function sendSettingsMessage(chatId: number, user: UserRecord): Promise<void> {
+  const cityLabel = findCityById(user.city_id)?.name ?? user.city_id ?? DEFAULT_CITY.name;
+  const lines = [
+    'Sozlamalar',
+    `Shahar: ${cityLabel}`,
+    `Eslatmalar: ${user.reminders_enabled ? 'Yoqilgan' : "O'chirilgan"}`,
+    `Oldindan xabar: ${user.reminder_offset_min} daqiqa`,
+    '',
+    "To'liq boshqaruv uchun Mini Appni oching.",
+  ];
+
+  await sendTelegramMessage(chatId, lines.join('\n'), {
+    reply_markup: buildBotInlineKeyboard(),
+  });
+}
+
+async function safeAnswerCallbackQuery(callbackQueryId: string, text?: string): Promise<void> {
+  try {
+    await answerCallbackQuery(callbackQueryId, text);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn('[bot][callback]', message);
+  }
+}
+
+async function handleMessageUpdate(message: NonNullable<TelegramUpdate['message']>): Promise<void> {
   if (!message?.text || !message.from) {
     return;
   }
@@ -232,7 +265,7 @@ async function handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
     ].filter(Boolean);
 
     await sendTelegramMessage(chatId, lines.join('\n'), {
-      reply_markup: buildMiniAppKeyboard(),
+      reply_markup: buildBotInlineKeyboard(),
     });
     return;
   }
@@ -243,23 +276,63 @@ async function handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
   }
 
   if (command === '/settings') {
-    const cityLabel = findCityById(user.city_id)?.name ?? user.city_id ?? DEFAULT_CITY.name;
-    const lines = [
-      'Sozlamalar',
-      `Shahar: ${cityLabel}`,
-      `Eslatmalar: ${user.reminders_enabled ? 'Yoqilgan' : "O'chirilgan"}`,
-      `Oldindan xabar: ${user.reminder_offset_min} daqiqa`,
-      '',
-      "To'liq boshqaruv uchun Mini Appni oching.",
-    ];
-    await sendTelegramMessage(chatId, lines.join('\n'), {
-      reply_markup: buildMiniAppKeyboard(),
-    });
+    await sendSettingsMessage(chatId, user);
     return;
   }
 
   if (command.startsWith('/')) {
-    await sendTelegramMessage(chatId, 'Noma\'lum buyruq. Mavjudlari: /start, /today, /settings');
+    await sendTelegramMessage(chatId, 'Noma\'lum buyruq. Mavjudlari: /start, /today, /settings', {
+      reply_markup: buildBotInlineKeyboard(),
+    });
+  }
+}
+
+async function handleCallbackQueryUpdate(
+  callbackQuery: NonNullable<TelegramUpdate['callback_query']>,
+): Promise<void> {
+  const chatId = callbackQuery.message?.chat.id;
+  if (!chatId) {
+    await safeAnswerCallbackQuery(callbackQuery.id, 'Iltimos bot chatida foydalaning.');
+    return;
+  }
+
+  const from = callbackQuery.from;
+  const user =
+    upsertTelegramUser({
+      telegramUserId: from.id,
+      chatId,
+      username: from.username,
+      firstName: from.first_name,
+      lastName: from.last_name,
+    }) ?? getUserByTelegramId(from.id);
+
+  if (!user) {
+    await safeAnswerCallbackQuery(callbackQuery.id, 'Foydalanuvchi topilmadi.');
+    return;
+  }
+
+  const action = (callbackQuery.data || '').trim().toLowerCase();
+  await safeAnswerCallbackQuery(callbackQuery.id);
+
+  if (action === 'today') {
+    await sendTodayMessage(chatId, user);
+    return;
+  }
+
+  if (action === 'settings') {
+    await sendSettingsMessage(chatId, user);
+    return;
+  }
+}
+
+async function handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
+  if (update.callback_query) {
+    await handleCallbackQueryUpdate(update.callback_query);
+    return;
+  }
+
+  if (update.message) {
+    await handleMessageUpdate(update.message);
   }
 }
 

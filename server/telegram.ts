@@ -6,19 +6,31 @@ interface TelegramApiResponse<T> {
   description?: string;
 }
 
+interface TelegramUser {
+  id: number;
+  username?: string;
+  first_name?: string;
+  last_name?: string;
+}
+
+interface TelegramMessage {
+  message_id: number;
+  text?: string;
+  chat: { id: number; type: string };
+  from?: TelegramUser;
+}
+
+interface TelegramCallbackQuery {
+  id: string;
+  from: TelegramUser;
+  data?: string;
+  message?: TelegramMessage;
+}
+
 export interface TelegramUpdate {
   update_id: number;
-  message?: {
-    message_id: number;
-    text?: string;
-    chat: { id: number; type: string };
-    from?: {
-      id: number;
-      username?: string;
-      first_name?: string;
-      last_name?: string;
-    };
-  };
+  message?: TelegramMessage;
+  callback_query?: TelegramCallbackQuery;
 }
 
 interface SendMessageOptions {
@@ -113,7 +125,7 @@ export async function setWebhook(webhookUrl: string, secretToken?: string): Prom
   await telegramApi('setWebhook', {
     url: webhookUrl,
     secret_token: secretToken || undefined,
-    allowed_updates: ['message'],
+    allowed_updates: ['message', 'callback_query'],
     drop_pending_updates: false,
   });
 }
@@ -133,8 +145,16 @@ export async function getUpdates(offset: number): Promise<TelegramUpdate[]> {
     {
       offset,
       timeout: longPollingTimeoutSec,
-      allowed_updates: ['message'],
+      allowed_updates: ['message', 'callback_query'],
     },
     { timeoutMs: httpTimeoutMs },
   );
+}
+
+export async function answerCallbackQuery(callbackQueryId: string, text?: string): Promise<void> {
+  await telegramApi('answerCallbackQuery', {
+    callback_query_id: callbackQueryId,
+    text: text || undefined,
+    show_alert: false,
+  });
 }
