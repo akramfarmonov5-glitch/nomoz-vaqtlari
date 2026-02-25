@@ -74,6 +74,28 @@ function apiUrl(pathname: string): string {
   return `${API_BASE_URL}${pathname}`;
 }
 
+function buildApiHeaders(): Record<string, string> | undefined {
+  if (!API_BASE_URL.includes('ngrok')) {
+    return undefined;
+  }
+
+  // ngrok free tunnel shows an interstitial page for browser requests unless this header is present.
+  return {
+    'ngrok-skip-browser-warning': 'true',
+  };
+}
+
+function mergeApiHeaders(headers?: Record<string, string>): Record<string, string> | undefined {
+  const ngrokHeaders = buildApiHeaders();
+  if (!ngrokHeaders && !headers) {
+    return undefined;
+  }
+  return {
+    ...(ngrokHeaders || {}),
+    ...(headers || {}),
+  };
+}
+
 function getTelegramWebApp(): TelegramWebAppLike | undefined {
   return window.Telegram?.WebApp;
 }
@@ -114,7 +136,9 @@ async function fetchDirectTimings(selectedCity: SelectedCity): Promise<TodayResp
     timezone: 'Asia/Tashkent',
   });
 
-  const response = await fetch(apiUrl(`/api/today?${params.toString()}`));
+  const response = await fetch(apiUrl(`/api/today?${params.toString()}`), {
+    headers: mergeApiHeaders(),
+  });
   if (!response.ok) {
     throw new Error(`timings fetch failed: ${response.status}`);
   }
@@ -193,10 +217,10 @@ export default function App() {
 
       const response = await fetch(apiUrl('/api/settings'), {
         method: 'PUT',
-        headers: {
+        headers: mergeApiHeaders({
           'content-type': 'application/json',
           authorization: `Bearer ${sessionToken}`,
-        },
+        }),
         body: JSON.stringify(payload),
       });
       if (!response.ok) {
@@ -226,9 +250,9 @@ export default function App() {
       try {
         const response = await fetch(apiUrl('/api/session'), {
           method: 'POST',
-          headers: {
+          headers: mergeApiHeaders({
             'content-type': 'application/json',
-          },
+          }),
           body: JSON.stringify({ initData }),
         });
 

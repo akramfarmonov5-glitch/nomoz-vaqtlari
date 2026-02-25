@@ -61,7 +61,10 @@ app.use((req, res, next) => {
   }
 
   if (allowedOrigins.length > 0) {
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, ngrok-skip-browser-warning',
+    );
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,OPTIONS');
   }
 
